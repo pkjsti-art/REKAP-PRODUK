@@ -290,10 +290,37 @@ def clean_single_file(file, file_idx):
     else:
         df['Helper_Group'] = 'UTAMA'
 
+    # Kunci transaksi utama berbasis kolom 'Kode' (selalu unik per transaksi)
+    if 'Kode' in df.columns:
+        df['Tx_Key'] = (
+            df['Kode']
+            .replace(r'^\s*$', pd.NA, regex=True)
+            .replace({'nan': pd.NA, 'None': pd.NA, 'none': pd.NA, 'NaN': pd.NA})
+            .ffill()
+            .astype(str)
+            .str.strip()
+        )
+    else:
+        df['Tx_Key'] = df['Tx_ID'].astype(str)
+
     kolom_angka = ['Target Qty', 'Qty', 'Total', 'Total Harga', 'Harga', 'Berat Netto', 'Berat Netto (Gram)']
     for col in kolom_angka:
         if col in df.columns:
             df[col] = df[col].apply(parse_number)
+
+    # Hitung Target Qty (GR) di level transaksi SEBELUM filter Kode Item
+    if 'Target Qty' in df.columns:
+        t_qty = df['Target Qty'].copy()
+        if 'Target Unit' in df.columns and 'Gudang' in df.columns:
+            is_dye_lab = df['Gudang'].astype(str).str.upper().str.contains('DYEING|LAB|RND', regex=True)
+            is_kg = df['Target Unit'].astype(str).str.upper().str.strip() == 'KG'
+            t_qty = t_qty.where(~(is_dye_lab & is_kg), t_qty * 1000)
+
+        df['_tmp_tqty_gr'] = t_qty.where(t_qty > 0)
+        df['Tx_Target_Qty_GR'] = df.groupby('Tx_Key')['_tmp_tqty_gr'].transform('first').fillna(0.0)
+        df.drop(columns=['_tmp_tqty_gr'], inplace=True)
+    else:
+        df['Tx_Target_Qty_GR'] = 0.0
 
     return df
 
@@ -424,7 +451,7 @@ def process_helper_bucket(wb, df_bucket, helper_group, df_indikator, kolom_total
     is_500_5000 = "500" in g_upper or "5000" in g_upper
     is_softcone = "SOFTCONE" in g_upper
 
-    cols_to_drop = ['Sheet_Group', 'Merk_Group', 'Tx_ID', 'Helper_Group']
+    cols_to_drop = ['Sheet_Group', 'Merk_Group', 'Tx_ID', 'Tx_Key', 'Tx_Target_Qty_GR', 'Helper_Group']
     if is_500_5000 or is_softcone:
         cols_to_drop.extend(['Qty Target Standar (GR)', 'Qty BB Standar (GR)'])
 
@@ -501,7 +528,7 @@ def process_helper_bucket(wb, df_bucket, helper_group, df_indikator, kolom_total
             display_target_unit = target_unit_val if is_500_5000 else "GR"
 
             if is_500_5000:
-                target_qty_val = sub_df.drop_duplicates(subset=['Tx_ID'])['Target Qty'].sum()
+                target_qty_val = sub_df.drop_duplicates(subset=['Tx_Key'])['Target Qty'].sum()
                 item_grouped = sub_df.groupby(['Kode Item', 'Nama Item'], dropna=False).agg({
                     'Unit': 'first',
                     'Qty': 'sum',
@@ -515,7 +542,7 @@ def process_helper_bucket(wb, df_bucket, helper_group, df_indikator, kolom_total
                     kolom_total: 'sum'
                 }).reset_index()
             else:
-                target_qty_val = sub_df['Qty Target Standar (GR)'].sum()
+                target_qty_val = sub_df.drop_duplicates(subset=['Tx_Key'])['Tx_Target_Qty_GR'].sum()
                 item_grouped = sub_df.groupby(['Kode Item', 'Nama Item'], dropna=False).agg({
                     'Unit': 'first',
                     'Qty BB Standar (GR)': 'sum',
@@ -559,7 +586,7 @@ def process_helper_bucket(wb, df_bucket, helper_group, df_indikator, kolom_total
 
         for (kp, np), p_data in prod_grouped:
             if is_500_5000:
-                t_qty_sum = p_data.drop_duplicates(subset=['Tx_ID'])['Target Qty'].sum()
+                t_qty_sum = p_data.drop_duplicates(subset=['Tx_Key'])['Target Qty'].sum()
                 q_gram_sum = p_data['Qty'].sum()
                 satuan_target = p_data['Target Unit'].iloc[0] if 'Target Unit' in p_data.columns else ""
                 satuan = p_data['Unit'].iloc[0] if 'Unit' in p_data.columns else ""
@@ -569,7 +596,7 @@ def process_helper_bucket(wb, df_bucket, helper_group, df_indikator, kolom_total
                 satuan_target = "GR"
                 satuan = "GR"
             else:
-                t_qty_sum = p_data['Qty Target Standar (GR)'].sum()
+                t_qty_sum = p_data.drop_duplicates(subset=['Tx_Key'])['Tx_Target_Qty_GR'].sum()
                 q_gram_sum = t_qty_sum
                 satuan_target = "GR"
                 satuan = "GR"
@@ -675,7 +702,6 @@ def generate_excel_report(df_gabungan, df_indikator):
             if tier_name in ('UTAMA', 'TO'):
                 title_row = tier_starts[tier_name]
             else:
-                # RETUR: langsung 3 baris kosong di bawah baris TOTAL tabel sebelumnya di gudang ini
                 title_row = (last_total_row_in_gudang + 4) if last_total_row_in_gudang else 1
 
             header_row = title_row + 1
