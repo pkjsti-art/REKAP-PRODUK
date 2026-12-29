@@ -160,7 +160,7 @@ def apply_table_formatting_and_totals(ws, start_row, end_row, start_col, headers
             elif header_lower in currency_headers:
                 cell_form.number_format = '"Rp" #,##0.00'
 
-def autofit_columns(ws, max_width=60):
+def autofit_columns(ws, max_width=65):
     for col in ws.columns:
         max_length = 0
         col_letter = get_column_letter(col[0].column)
@@ -169,15 +169,13 @@ def autofit_columns(ws, max_width=60):
             if val is None:
                 continue
             text = str(val)
-            # Abaikan formula mentah agar tidak membuat kolom terlalu lebar
             if text.startswith('='):
                 continue
             for line in text.split('\n'):
                 if len(line) > max_length:
                     max_length = len(line)
-        # Margin ekstra +5 untuk ikon panah AutoFilter dan huruf tebal
-        adjusted_width = max_length + 5
-        ws.column_dimensions[col_letter].width = min(max(adjusted_width, 10), max_width)
+        adjusted_width = max_length + 6
+        ws.column_dimensions[col_letter].width = min(max(adjusted_width, 12), max_width)
 
 # ==========================================
 # FUNGSI BACKEND
@@ -238,7 +236,6 @@ def clean_single_file(file, file_idx):
     df = df.replace(r'^\s*$', None, regex=True)
     df = df.dropna(how='all')
 
-    # Alias nama kolom bahan baku -> Kode Item / Nama Item
     rename_map = {}
     if 'Kode Item' not in df.columns and 'Kode Bahan Baku' in df.columns:
         rename_map['Kode Bahan Baku'] = 'Kode Item'
@@ -265,20 +262,30 @@ def clean_single_file(file, file_idx):
         if cols_to_fill:
             df[cols_to_fill] = df.groupby('Tx_ID')[cols_to_fill].ffill()
 
-    # Forward fill biasa untuk Kode Produk & Nama Produk (per Kode transaksi lalu Tx_ID)
     for col_ident in ['Kode Produk', 'Nama Produk']:
         if col_ident in df.columns:
             s = df[col_ident].replace(r'^\s*$', pd.NA, regex=True)
             s = s.replace({'nan': pd.NA, 'None': pd.NA, 'none': pd.NA, 'NaN': pd.NA})
             if 'Kode' in df.columns:
-                kode_grp = df['Kode'].replace(r'^\s*$', pd.NA, regex=True).ffill()
-                s = s.groupby(kode_grp).ffill()
-            s = s.groupby(df['Tx_ID']).ffill()
+                kode_grp = df['Kode'].replace(r'^\s*$', pd.NA, regex=True).ffill().bfill()
+                s = s.groupby(kode_grp).ffill().bfill()
+            s = s.groupby(df['Tx_ID']).ffill().bfill()
             df[col_ident] = s
+
+    if 'Kode Produk' in df.columns and 'Nama Produk' in df.columns:
+        valid_map = (
+            df.assign(_kp=df['Kode Produk'].astype(str).str.strip(), _np=df['Nama Produk'].astype(str).str.strip())
+            .query("_kp != '' and _kp.str.lower() not in ['nan', 'none'] and _np != '' and _np.str.lower() not in ['nan', 'none']")
+            .groupby('_np')['_kp']
+            .first()
+            .to_dict()
+        )
+        missing_kp = df['Kode Produk'].isna() | (df['Kode Produk'].astype(str).str.strip().str.lower().isin(['', 'nan', 'none']))
+        df.loc[missing_kp, 'Kode Produk'] = df.loc[missing_kp, 'Nama Produk'].astype(str).str.strip().map(valid_map)
 
     helper_col = find_helper_to_col(df)
     if helper_col is not None:
-        df[helper_col] = df.groupby('Tx_ID')[helper_col].ffill()
+        df[helper_col] = df.groupby('Tx_ID')[helper_col].ffill().bfill()
         df['Helper_Group'] = df[helper_col].apply(classify_helper_to)
     else:
         df['Helper_Group'] = 'UTAMA'
@@ -636,32 +643,37 @@ def generate_excel_report(df_gabungan, df_indikator):
             summary_blocks[gudang_name] = blocks_for_gudang
             current_start_col_summary += len(summary_headers) + 2
 
-    # Hitung baris awal per tier (OPSI A: sejajar hanya patokan gudang yg punya TO / RETUR)
+    # Hitung baris awal (judul) tiap tier:
+    # Patokan = baris TOTAL terpanjang dari tier sebelumnya HANYA pada gudang yang punya tier saat ini
+    # (atau tier berikutnya), lalu + 4 (3 baris kosong di bawah TOTAL).
     tier_starts = {'UTAMA': 1}
     tier_order = ['UTAMA', 'TO', 'RETUR']
 
     for i_tier in range(1, len(tier_order)):
         tier_now = tier_order[i_tier]
         tier_prev = tier_order[i_tier - 1]
-        prev_ends = []
+        remaining_tiers = tier_order[i_tier:]
+
+        prev_total_rows = []
         for g_blocks in summary_blocks.values():
-            if tier_now in g_blocks and tier_prev in g_blocks:
+            has_now_or_later = any(t in g_blocks for t in remaining_tiers)
+            if has_now_or_later and tier_prev in g_blocks:
                 start_prev = tier_starts[tier_prev]
                 # title (1) + header (1) + data (row_count) + total (1)
-                end_total_prev = start_prev + 1 + g_blocks[tier_prev]['row_count'] + 1
-                prev_ends.append(end_total_prev)
-        if prev_ends:
-            tier_starts[tier_now] = max(prev_ends) + 4  # 3 baris kosong setelah baris TOTAL
+                total_row_prev = start_prev + 2 + g_blocks[tier_prev]['row_count']
+                prev_total_rows.append(total_row_prev)
+
+        if prev_total_rows:
+            tier_starts[tier_now] = max(prev_total_rows) + 4
         else:
-            # Fallback jika tidak ada gudang yang punya tier_prev sekaligus tier_now
-            any_prev_ends = [
-                tier_starts[tier_prev] + 1 + g_blocks[tier_prev]['row_count'] + 1
+            any_prev_total_rows = [
+                tier_starts[tier_prev] + 2 + g_blocks[tier_prev]['row_count']
                 for g_blocks in summary_blocks.values()
                 if tier_prev in g_blocks
             ]
-            tier_starts[tier_now] = (max(any_prev_ends) + 4) if any_prev_ends else 1
+            tier_starts[tier_now] = (max(any_prev_total_rows) + 4) if any_prev_total_rows else 1
 
-    # 4. PENULISAN SHEET SUMMARY (SEJAJAR PER TIER)
+    # Penulisan sheet Summary sejajar per baris pertama tabel (tier_starts)
     current_start_col = 1
     max_col_summary = 1
     max_row_summary = 2
