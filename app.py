@@ -25,15 +25,12 @@ st.set_page_config(page_title="Sistem Rekap Detail", layout="wide", initial_side
 
 custom_css = """
 <style>
-    /* Global Background & Base */
     .stApp, .stApp > header {
         background-color: #040814 !important;
         background-image: radial-gradient(circle at 50% 0%, #0a1931 0%, #040814 70%) !important;
         color: #e0f7fa !important;
         font-family: 'Courier New', Courier, monospace;
     }
-    
-    /* Typography */
     h1, h2, h3, h4, h5, h6 {
         color: #00f3ff !important;
         text-shadow: 0 0 10px rgba(0, 243, 255, 0.5);
@@ -41,24 +38,16 @@ custom_css = """
         text-transform: uppercase;
         letter-spacing: 2px;
     }
-    
     p, span, div, label {
         color: #e0f7fa !important;
     }
     label {
-        color: #00f3ff !important; 
+        color: #00f3ff !important;
         font-weight: 600 !important;
     }
-
-    /* =========================================
-       NUKLIR CSS: HANCURKAN BACKGROUND PUTIH
-       ========================================= */
-    /* Target SEMUA elemen di dalam kotak upload */
     div[data-testid="stFileUploader"] * {
         background-color: transparent !important;
     }
-    
-    /* Area Dropzone */
     div[data-testid="stFileUploadDropzone"] {
         background-color: rgba(10, 25, 49, 0.8) !important;
         border: 2px dashed #00f3ff !important;
@@ -66,22 +55,16 @@ custom_css = """
         border-radius: 10px !important;
         padding: 20px !important;
     }
-    
-    /* Kotak File yang ter-upload */
     div[data-testid="stUploadedFile"] {
         background-color: rgba(17, 34, 64, 0.9) !important;
         border: 1px solid #00f3ff !important;
         border-radius: 5px !important;
         margin-top: 5px !important;
     }
-    
-    /* Paksa ikon dan teks di dalam kotak file jadi terang */
     div[data-testid="stUploadedFile"] * {
         color: #e0f7fa !important;
-        fill: #e0f7fa !important; 
+        fill: #e0f7fa !important;
     }
-
-    /* Notifikasi Loading / Alert */
     div[data-testid="stAlert"] {
         background-color: rgba(10, 25, 49, 0.9) !important;
         border: 1px solid #00f3ff !important;
@@ -91,8 +74,6 @@ custom_css = """
     div[data-testid="stAlert"] * {
         color: #e0f7fa !important;
     }
-
-    /* Tombol */
     div[data-testid="stButton"] > button,
     div[data-testid="stFileUploadDropzone"] button {
         background-color: #040814 !important;
@@ -130,70 +111,73 @@ def reset_no_column(df):
                 df_copy[col] = (df_copy['Kode_Clean'] != df_copy['Kode_Clean'].shift()).cumsum()
                 df_copy.drop(columns=['Kode_Clean'], inplace=True)
             elif 'Kode Barang Jadi' in df_copy.columns:
-                 df_copy['KBJ_Clean'] = df_copy['Kode Barang Jadi'].ffill()
-                 df_copy[col] = (df_copy['KBJ_Clean'] != df_copy['KBJ_Clean'].shift()).cumsum()
-                 df_copy.drop(columns=['KBJ_Clean'], inplace=True)
+                df_copy['KBJ_Clean'] = df_copy['Kode Barang Jadi'].ffill()
+                df_copy[col] = (df_copy['KBJ_Clean'] != df_copy['KBJ_Clean'].shift()).cumsum()
+                df_copy.drop(columns=['KBJ_Clean'], inplace=True)
             else:
-                 df_copy[col] = range(1, len(df_copy) + 1)
+                df_copy[col] = range(1, len(df_copy) + 1)
     return df_copy
 
 def apply_table_formatting_and_totals(ws, start_row, end_row, start_col, headers):
     thin_border = Border(left=Side(style='thin'), right=Side(style='thin'), top=Side(style='thin'), bottom=Side(style='thin'))
     dark_blue_fill = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
     white_font_bold = Font(bold=True, color="FFFFFF")
-    
+
     qty_headers = ["target qty", "qty", "qty target standar (gr)", "qty bb standar (gr)", "qty target", "qty gram"]
     currency_headers = ["harga", "total", "total harga"]
-    
+
     total_row = end_row + 1
     if end_row >= start_row + 1:
         cell_tot_label = ws.cell(row=total_row, column=start_col, value="TOTAL")
         cell_tot_label.font = white_font_bold
         cell_tot_label.fill = dark_blue_fill
-            
+
     for i, header in enumerate(headers):
         col_idx = start_col + i
         col_letter = get_column_letter(col_idx)
         header_lower = str(header).strip().lower()
-        
+
         for r in range(start_row, total_row + 1 if end_row >= start_row + 1 else end_row + 1):
             cell = ws.cell(row=r, column=col_idx)
             cell.border = thin_border
-            
+
             if start_row < r <= end_row:
                 if header_lower in qty_headers and isinstance(cell.value, (int, float)):
                     cell.number_format = '#,##0.00'
                 elif header_lower in currency_headers and isinstance(cell.value, (int, float)):
                     cell.number_format = '"Rp" #,##0.00'
-            
+
             if r == total_row:
                 cell.fill = dark_blue_fill
-            
+
         if end_row >= start_row + 1 and (header_lower in qty_headers or header_lower in currency_headers):
             formula = f"=SUBTOTAL(9, {col_letter}{start_row + 1}:{col_letter}{end_row})"
             cell_form = ws.cell(row=total_row, column=col_idx, value=formula)
             cell_form.font = white_font_bold
-                
+
             if header_lower in qty_headers:
                 cell_form.number_format = '#,##0.00'
             elif header_lower in currency_headers:
                 cell_form.number_format = '"Rp" #,##0.00'
 
-def autofit_columns(ws):
+def autofit_columns(ws, max_width=60):
     for col in ws.columns:
         max_length = 0
-        col_letter = col[0].column_letter
+        col_letter = get_column_letter(col[0].column)
         for cell in col:
-            try:
-                if cell.value:
-                    lines = str(cell.value).split('\n')
-                    for line in lines:
-                        if len(line) > max_length:
-                            max_length = len(line)
-            except:
-                pass
-        adjusted_width = (max_length + 2)
-        ws.column_dimensions[col_letter].width = min(adjusted_width, 55)
+            val = cell.value
+            if val is None:
+                continue
+            text = str(val)
+            # Abaikan formula mentah agar tidak membuat kolom terlalu lebar
+            if text.startswith('='):
+                continue
+            for line in text.split('\n'):
+                if len(line) > max_length:
+                    max_length = len(line)
+        # Margin ekstra +5 untuk ikon panah AutoFilter dan huruf tebal
+        adjusted_width = max_length + 5
+        ws.column_dimensions[col_letter].width = min(max(adjusted_width, 10), max_width)
 
 # ==========================================
 # FUNGSI BACKEND
@@ -228,7 +212,7 @@ def classify_helper_to(val):
     return 'UTAMA'
 
 def detect_header_skiprows(file):
-    markers = {'gudang', 'kode barang jadi', 'nama barang jadi', 'kode item', 'kode produk', 'helper to'}
+    markers = {'gudang', 'kode barang jadi', 'nama barang jadi', 'kode item', 'kode bahan baku', 'kode produk', 'helper to'}
     try:
         preview = pd.read_excel(file, nrows=10, header=None, dtype=str)
     finally:
@@ -253,14 +237,23 @@ def clean_single_file(file, file_idx):
 
     df = df.replace(r'^\s*$', None, regex=True)
     df = df.dropna(how='all')
-    
+
+    # Alias nama kolom bahan baku -> Kode Item / Nama Item
+    rename_map = {}
+    if 'Kode Item' not in df.columns and 'Kode Bahan Baku' in df.columns:
+        rename_map['Kode Bahan Baku'] = 'Kode Item'
+    if 'Nama Item' not in df.columns and 'Nama Bahan Baku' in df.columns:
+        rename_map['Nama Bahan Baku'] = 'Nama Item'
+    if rename_map:
+        df.rename(columns=rename_map, inplace=True)
+
     ind_col = 'Kode Barang Jadi' if 'Kode Barang Jadi' in df.columns else ('Gudang' if 'Gudang' in df.columns else None)
     if ind_col:
         is_parent = df[ind_col].notna() & (df[ind_col].astype(str).str.strip() != '') & (df[ind_col].astype(str).str.lower() != 'nan') & (df[ind_col].astype(str).str.lower() != 'none')
         df['Tx_ID'] = str(file_idx) + "_" + is_parent.cumsum().astype(str)
     else:
         df['Tx_ID'] = f"{file_idx}_1"
-    
+
     if 'Kode Item' in df.columns:
         idx = df.columns.get_loc('Kode Item')
         if isinstance(idx, int):
@@ -272,18 +265,29 @@ def clean_single_file(file, file_idx):
         if cols_to_fill:
             df[cols_to_fill] = df.groupby('Tx_ID')[cols_to_fill].ffill()
 
+    # Forward fill biasa untuk Kode Produk & Nama Produk (per Kode transaksi lalu Tx_ID)
+    for col_ident in ['Kode Produk', 'Nama Produk']:
+        if col_ident in df.columns:
+            s = df[col_ident].replace(r'^\s*$', pd.NA, regex=True)
+            s = s.replace({'nan': pd.NA, 'None': pd.NA, 'none': pd.NA, 'NaN': pd.NA})
+            if 'Kode' in df.columns:
+                kode_grp = df['Kode'].replace(r'^\s*$', pd.NA, regex=True).ffill()
+                s = s.groupby(kode_grp).ffill()
+            s = s.groupby(df['Tx_ID']).ffill()
+            df[col_ident] = s
+
     helper_col = find_helper_to_col(df)
     if helper_col is not None:
         df[helper_col] = df.groupby('Tx_ID')[helper_col].ffill()
         df['Helper_Group'] = df[helper_col].apply(classify_helper_to)
     else:
         df['Helper_Group'] = 'UTAMA'
-    
-    kolom_angka = ['Target Qty', 'Qty', 'Total', 'Total Harga', 'Harga', 'Berat Netto', 'Berat Netto (Gram)'] 
+
+    kolom_angka = ['Target Qty', 'Qty', 'Total', 'Total Harga', 'Harga', 'Berat Netto', 'Berat Netto (Gram)']
     for col in kolom_angka:
         if col in df.columns:
             df[col] = df[col].apply(parse_number)
-            
+
     return df
 
 def get_sheet_group_and_merk(r, df_ind):
@@ -292,42 +296,42 @@ def get_sheet_group_and_merk(r, df_ind):
     kode_prod = str(r.get('Kode Produk', '')).strip()
     if kode_prod.lower() in ['nan', 'none']: kode_prod = ""
     target_unit_raw = str(r.get('Target Unit', '')).upper().strip()
-    
+
     is_500_5000 = "500" in gudang or "5000" in gudang
-    
+
     if is_500_5000:
         if df_ind is not None and not df_ind.empty:
             df_filter = df_ind[df_ind.iloc[:, 0].astype(str).str.upper() == gudang]
             nama_bj_compare = re.sub(r'(?<=\d)\.(?=\d)', '', nama_bj.upper())
-            
+
             cols = df_ind.columns
             col_ind = next((c for c in cols if 'NAMA BARANG JADI' in c.upper() or 'INDIKATOR' in c.upper()), cols[1] if len(cols) > 1 else None)
             col_target_unit = next((c for c in cols if 'TARGET UNIT' in c.upper()), cols[2] if len(cols) > 2 else None)
             col_sheet = next((c for c in cols if 'SHEET' in c.upper()), cols[3] if len(cols) > 3 else None)
             col_merk = next((c for c in cols if 'MEREK' in c.upper() or 'MERK' in c.upper()), cols[4] if len(cols) > 4 else None)
-            
+
             for _, ind_row in df_filter.iterrows():
                 if col_ind is not None:
                     if col_target_unit is not None:
                         ind_tu = str(ind_row[col_target_unit]).upper().strip()
-                        if target_unit_raw != ind_tu: continue 
-                    
+                        if target_unit_raw != ind_tu: continue
+
                     keyword_clean = re.sub(r'(?<=\d)\.(?=\d)', '', str(ind_row[col_ind]).upper())
                     keywords = keyword_clean.split()
-                    
+
                     match_all = True
                     for kw in keywords:
                         pattern = r'(?<![A-Z0-9])' + re.escape(kw) + r'(?![A-Z0-9])'
                         if not re.search(pattern, nama_bj_compare):
                             match_all = False
                             break
-                            
+
                     if match_all:
                         nama_sheet = str(ind_row[col_sheet]) if col_sheet else nama_bj
                         merk_val = str(ind_row[col_merk]) if col_merk else nama_sheet
                         return nama_sheet, merk_val
         return nama_bj, nama_bj
-    
+
     else:
         if "SOFTCONE" in gudang:
             short_gudang = "SOFTCONE"
@@ -337,7 +341,7 @@ def get_sheet_group_and_merk(r, df_ind):
             short_gudang = "LAB & RND"
         else:
             short_gudang = gudang
-            
+
         nama_sheet_raw = f"{kode_prod} {short_gudang}".strip() if kode_prod else short_gudang
         merk_val = short_gudang
         return nama_sheet_raw, merk_val
@@ -359,16 +363,8 @@ def process_helper_bucket(wb, df_bucket, helper_group, df_indikator, kolom_total
     if df_bucket.empty:
         return None, []
 
-    suffix_map = {
-        'UTAMA': '',
-        'TO': 'TO',
-        'RETUR': 'RT'
-    }
-    label_map = {
-        'UTAMA': 'UTAMA',
-        'TO': 'TO',
-        'RETUR': 'RETUR'
-    }
+    suffix_map = {'UTAMA': '', 'TO': 'TO', 'RETUR': 'RT'}
+    label_map = {'UTAMA': 'UTAMA', 'TO': 'TO', 'RETUR': 'RETUR'}
     suffix = suffix_map.get(helper_group, '')
     label = label_map.get(helper_group, helper_group)
 
@@ -448,6 +444,7 @@ def process_helper_bucket(wb, df_bucket, helper_group, df_indikator, kolom_total
 
     end_row_master = 3 + len(gudang_export)
     apply_table_formatting_and_totals(ws_master, 3, end_row_master, 1, gudang_export.columns)
+    ws_master.auto_filter.ref = f"A3:{get_column_letter(max(1, len(gudang_export.columns)))}{max(3, end_row_master)}"
     autofit_columns(ws_master)
 
     bucket_summary_groups = []
@@ -477,6 +474,7 @@ def process_helper_bucket(wb, df_bucket, helper_group, df_indikator, kolom_total
 
         end_row_child_main = 3 + len(group_export)
         apply_table_formatting_and_totals(ws, 3, end_row_child_main, 1, group_export.columns)
+        ws.auto_filter.ref = f"A3:{get_column_letter(max(1, len(group_export.columns)))}{max(3, end_row_child_main)}"
 
         max_col_master = ws.max_column
         start_col_rekap = max_col_master + 3
@@ -574,8 +572,8 @@ def process_helper_bucket(wb, df_bucket, helper_group, df_indikator, kolom_total
             sheet_summary_rows.append({
                 'DIVISI': gudang_name,
                 'MERK': merk_label,
-                'KODE PRODUK': str(kp) if str(kp).lower() not in ['nan', 'none'] else "",
-                'NAMA PRODUK': str(np) if str(np).lower() not in ['nan', 'none'] else "",
+                'KODE PRODUK': str(kp) if pd.notna(kp) and str(kp).lower() not in ['nan', 'none'] else "",
+                'NAMA PRODUK': str(np) if pd.notna(np) and str(np).lower() not in ['nan', 'none'] else "",
                 'SATUAN TARGET': satuan_target,
                 'QTY TARGET': t_qty_sum,
                 'SATUAN': satuan,
@@ -612,7 +610,7 @@ def generate_excel_report(df_gabungan, df_indikator):
         gudang_df = df_gabungan[df_gabungan['Gudang'] == gudang] if gudang is not None else df_gabungan
         col_letter_summary = get_column_letter(current_start_col_summary)
 
-        blocks_for_gudang = []
+        blocks_for_gudang = {}
         for helper_group, title_suffix in [('UTAMA', ''), ('TO', ' - TO'), ('RETUR', ' - RETUR')]:
             sub_df = gudang_df[gudang_df['Helper_Group'] == helper_group]
             master_link, sheet_groups = process_helper_bucket(
@@ -626,30 +624,56 @@ def generate_excel_report(df_gabungan, df_indikator):
                 master_idx_ref=master_idx_ref
             )
             if master_link and sheet_groups:
-                blocks_for_gudang.append({
+                blocks_for_gudang[helper_group] = {
                     'helper_group': helper_group,
                     'title': f"REKAP - {gudang_name}{title_suffix}",
                     'master_link': master_link,
-                    'sheet_groups': sheet_groups
-                })
+                    'sheet_groups': sheet_groups,
+                    'row_count': sum(len(g) for g in sheet_groups)
+                }
 
         if blocks_for_gudang:
             summary_blocks[gudang_name] = blocks_for_gudang
             current_start_col_summary += len(summary_headers) + 2
 
-    # 4. PENULISAN SHEET SUMMARY (TATA LETAK VERTIKAL PER GUDANG, JARAK 3 BARIS)
+    # Hitung baris awal per tier (OPSI A: sejajar hanya patokan gudang yg punya TO / RETUR)
+    tier_starts = {'UTAMA': 1}
+    tier_order = ['UTAMA', 'TO', 'RETUR']
+
+    for i_tier in range(1, len(tier_order)):
+        tier_now = tier_order[i_tier]
+        tier_prev = tier_order[i_tier - 1]
+        prev_ends = []
+        for g_blocks in summary_blocks.values():
+            if tier_now in g_blocks and tier_prev in g_blocks:
+                start_prev = tier_starts[tier_prev]
+                # title (1) + header (1) + data (row_count) + total (1)
+                end_total_prev = start_prev + 1 + g_blocks[tier_prev]['row_count'] + 1
+                prev_ends.append(end_total_prev)
+        if prev_ends:
+            tier_starts[tier_now] = max(prev_ends) + 4  # 3 baris kosong setelah baris TOTAL
+        else:
+            # Fallback jika tidak ada gudang yang punya tier_prev sekaligus tier_now
+            any_prev_ends = [
+                tier_starts[tier_prev] + 1 + g_blocks[tier_prev]['row_count'] + 1
+                for g_blocks in summary_blocks.values()
+                if tier_prev in g_blocks
+            ]
+            tier_starts[tier_now] = (max(any_prev_ends) + 4) if any_prev_ends else 1
+
+    # 4. PENULISAN SHEET SUMMARY (SEJAJAR PER TIER)
     current_start_col = 1
+    max_col_summary = 1
+    max_row_summary = 2
 
-    for gudang_name, blocks in summary_blocks.items():
-        current_row = 1
-
-        for idx_block, blk in enumerate(blocks):
-            if idx_block > 0:
-                current_row += 3  # Jarak 3 baris antar tabel UTAMA, TO, dan RETUR
-
-            title_row = current_row
-            header_row = current_row + 1
-            data_start_row = current_row + 2
+    for gudang_name, blocks_dict in summary_blocks.items():
+        for tier_name in tier_order:
+            if tier_name not in blocks_dict:
+                continue
+            blk = blocks_dict[tier_name]
+            title_row = tier_starts[tier_name]
+            header_row = title_row + 1
+            data_start_row = title_row + 2
 
             cell_title = ws_summary.cell(row=title_row, column=current_start_col, value=blk['title'])
             if blk['master_link']:
@@ -688,9 +712,13 @@ def generate_excel_report(df_gabungan, df_indikator):
 
             end_row_block = r_cursor - 1
             apply_table_formatting_and_totals(ws_summary, header_row, end_row_block, current_start_col, summary_headers)
-            current_row = end_row_block + 2  # Lewati baris TOTAL sebelum hitung jarak blok berikutnya
+            max_row_summary = max(max_row_summary, end_row_block + 1)
 
+        max_col_summary = max(max_col_summary, current_start_col + len(summary_headers) - 1)
         current_start_col += len(summary_headers) + 2
+
+    if summary_blocks:
+        ws_summary.auto_filter.ref = f"A2:{get_column_letter(max_col_summary)}{max_row_summary}"
 
     autofit_columns(ws_summary)
     wb.save(output)
