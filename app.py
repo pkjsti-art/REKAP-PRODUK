@@ -174,7 +174,7 @@ def autofit_columns(ws, max_width=65):
             for line in text.split('\n'):
                 if len(line) > max_length:
                     max_length = len(line)
-        adjusted_width = max_length + 6
+        adjusted_width = max_length + 4
         ws.column_dimensions[col_letter].width = min(max(adjusted_width, 12), max_width)
 
 # ==========================================
@@ -451,7 +451,6 @@ def process_helper_bucket(wb, df_bucket, helper_group, df_indikator, kolom_total
 
     end_row_master = 3 + len(gudang_export)
     apply_table_formatting_and_totals(ws_master, 3, end_row_master, 1, gudang_export.columns)
-    ws_master.auto_filter.ref = f"A3:{get_column_letter(max(1, len(gudang_export.columns)))}{max(3, end_row_master)}"
     autofit_columns(ws_master)
 
     bucket_summary_groups = []
@@ -481,7 +480,6 @@ def process_helper_bucket(wb, df_bucket, helper_group, df_indikator, kolom_total
 
         end_row_child_main = 3 + len(group_export)
         apply_table_formatting_and_totals(ws, 3, end_row_child_main, 1, group_export.columns)
-        ws.auto_filter.ref = f"A3:{get_column_letter(max(1, len(group_export.columns)))}{max(3, end_row_child_main)}"
 
         max_col_master = ws.max_column
         start_col_rekap = max_col_master + 3
@@ -643,47 +641,43 @@ def generate_excel_report(df_gabungan, df_indikator):
             summary_blocks[gudang_name] = blocks_for_gudang
             current_start_col_summary += len(summary_headers) + 2
 
-    # Hitung baris awal (judul) tiap tier:
-    # Patokan = baris TOTAL terpanjang dari tier sebelumnya HANYA pada gudang yang punya tier saat ini
-    # (atau tier berikutnya), lalu + 4 (3 baris kosong di bawah TOTAL).
+    # Hitung baris awal (judul) hanya untuk TO (sejajar antar gudang yang punya TO / RETUR).
+    # RETUR tidak diselaraskan lintas gudang — langsung 3 baris kosong di bawah tabel sebelumnya di gudang itu sendiri.
     tier_starts = {'UTAMA': 1}
     tier_order = ['UTAMA', 'TO', 'RETUR']
 
-    for i_tier in range(1, len(tier_order)):
-        tier_now = tier_order[i_tier]
-        tier_prev = tier_order[i_tier - 1]
-        remaining_tiers = tier_order[i_tier:]
+    prev_total_rows_for_to = []
+    for g_blocks in summary_blocks.values():
+        if ('TO' in g_blocks or 'RETUR' in g_blocks) and 'UTAMA' in g_blocks:
+            total_row_utama = tier_starts['UTAMA'] + 2 + g_blocks['UTAMA']['row_count']
+            prev_total_rows_for_to.append(total_row_utama)
 
-        prev_total_rows = []
-        for g_blocks in summary_blocks.values():
-            has_now_or_later = any(t in g_blocks for t in remaining_tiers)
-            if has_now_or_later and tier_prev in g_blocks:
-                start_prev = tier_starts[tier_prev]
-                # title (1) + header (1) + data (row_count) + total (1)
-                total_row_prev = start_prev + 2 + g_blocks[tier_prev]['row_count']
-                prev_total_rows.append(total_row_prev)
+    if prev_total_rows_for_to:
+        tier_starts['TO'] = max(prev_total_rows_for_to) + 4
+    else:
+        any_utama_totals = [
+            tier_starts['UTAMA'] + 2 + g_blocks['UTAMA']['row_count']
+            for g_blocks in summary_blocks.values()
+            if 'UTAMA' in g_blocks
+        ]
+        tier_starts['TO'] = (max(any_utama_totals) + 4) if any_utama_totals else 1
 
-        if prev_total_rows:
-            tier_starts[tier_now] = max(prev_total_rows) + 4
-        else:
-            any_prev_total_rows = [
-                tier_starts[tier_prev] + 2 + g_blocks[tier_prev]['row_count']
-                for g_blocks in summary_blocks.values()
-                if tier_prev in g_blocks
-            ]
-            tier_starts[tier_now] = (max(any_prev_total_rows) + 4) if any_prev_total_rows else 1
-
-    # Penulisan sheet Summary sejajar per baris pertama tabel (tier_starts)
     current_start_col = 1
-    max_col_summary = 1
-    max_row_summary = 2
 
     for gudang_name, blocks_dict in summary_blocks.items():
+        last_total_row_in_gudang = None
+
         for tier_name in tier_order:
             if tier_name not in blocks_dict:
                 continue
             blk = blocks_dict[tier_name]
-            title_row = tier_starts[tier_name]
+
+            if tier_name in ('UTAMA', 'TO'):
+                title_row = tier_starts[tier_name]
+            else:
+                # RETUR: langsung 3 baris kosong di bawah baris TOTAL tabel sebelumnya di gudang ini
+                title_row = (last_total_row_in_gudang + 4) if last_total_row_in_gudang else 1
+
             header_row = title_row + 1
             data_start_row = title_row + 2
 
@@ -724,13 +718,9 @@ def generate_excel_report(df_gabungan, df_indikator):
 
             end_row_block = r_cursor - 1
             apply_table_formatting_and_totals(ws_summary, header_row, end_row_block, current_start_col, summary_headers)
-            max_row_summary = max(max_row_summary, end_row_block + 1)
+            last_total_row_in_gudang = end_row_block + 1
 
-        max_col_summary = max(max_col_summary, current_start_col + len(summary_headers) - 1)
         current_start_col += len(summary_headers) + 2
-
-    if summary_blocks:
-        ws_summary.auto_filter.ref = f"A2:{get_column_letter(max_col_summary)}{max_row_summary}"
 
     autofit_columns(ws_summary)
     wb.save(output)
