@@ -309,8 +309,12 @@ def clean_single_file(file, file_idx):
             df[col] = df[col].apply(parse_number)
 
     # Hitung Target Qty (GR) di level transaksi SEBELUM filter Kode Item
+    # Ambil nilai Target Qty pertama (> 0) per Tx_Key, lalu konversi KG -> GR untuk Dyeing/Lab/RnD
     if 'Target Qty' in df.columns:
-        t_qty = df['Target Qty'].copy()
+        t_qty_raw = df['Target Qty'].where(df['Target Qty'] > 0)
+        tx_first_tqty = df.groupby('Tx_Key')[ 'Target Qty' ].transform(
+            lambda s: next((v for v in s if pd.notna(v) and v > 0), 0.0)
+        )
         if 'Target Unit' in df.columns and 'Gudang' in df.columns:
             t_unit = (
                 df['Target Unit']
@@ -322,11 +326,9 @@ def clean_single_file(file, file_idx):
             )
             is_dye_lab = df['Gudang'].astype(str).str.upper().str.contains('DYEING|LAB|RND', regex=True)
             is_kg = t_unit.astype(str).str.upper().str.strip() == 'KG'
-            t_qty = t_qty.where(~(is_dye_lab & is_kg), t_qty * 1000)
+            tx_first_tqty = tx_first_tqty.where(~(is_dye_lab & is_kg), tx_first_tqty * 1000)
 
-        df['_tmp_tqty_gr'] = t_qty.where(t_qty > 0)
-        df['Tx_Target_Qty_GR'] = df.groupby('Tx_Key')['_tmp_tqty_gr'].transform('first').fillna(0.0)
-        df.drop(columns=['_tmp_tqty_gr'], inplace=True)
+        df['Tx_Target_Qty_GR'] = tx_first_tqty.fillna(0.0)
     else:
         df['Tx_Target_Qty_GR'] = 0.0
 
@@ -532,7 +534,11 @@ def process_helper_bucket(wb, df_bucket, helper_group, df_indikator, kolom_total
         sub_grouped = group_data.groupby(['Kode Barang Jadi', 'Nama Barang Jadi', 'Kode Produk', 'Nama Produk'], dropna=False)
 
         for (kbj, nbj, kp, np), sub_df in sub_grouped:
-            target_unit_val = sub_df['Target Unit'].iloc[0] if 'Target Unit' in sub_df.columns else ""
+            if 'Target Unit' in sub_df.columns:
+                tu_series = sub_df['Target Unit'].replace(r'^\s*$', pd.NA, regex=True).dropna()
+                target_unit_val = tu_series.iloc[0] if not tu_series.empty else ""
+            else:
+                target_unit_val = ""
             display_target_unit = target_unit_val if is_500_5000 else "GR"
 
             if is_500_5000:
